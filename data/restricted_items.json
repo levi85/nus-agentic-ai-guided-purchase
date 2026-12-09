@@ -1,0 +1,11 @@
+{
+  "_note": "ILLUSTRATIVE restricted-item terms (policy clause PM-9). Matching is case-insensitive on whole words/phrases. Any match routes the request to expert review; the LLM router can also flag items not listed here.",
+  "categories": {
+    "biological agents and biochemicals": ["anthrax", "bacillus anthracis", "toxin", "botulinum", "ricin", "pathogen", "live culture", "bacterial culture", "viral vector", "biochemical reagent", "biochemical", "biohazard", "select agent"],
+    "hazardous or controlled chemicals": ["sodium azide", "cyanide", "hydrofluoric acid", "nitric acid", "sulfuric acid", "sulphuric acid", "picric acid", "chemical precursor", "precursor chemical", "hazardous chemical", "toxic chemical", "mercury", "chloroform"],
+    "radioactive materials": ["radioactive", "radioisotope", "isotope source", "uranium", "cesium-137", "caesium-137", "cobalt-60", "tritium"],
+    "controlled drugs and poisons": ["controlled drug", "fentanyl", "morphine", "ketamine", "opioid", "poison"],
+    "weapons, ammunition and explosives": ["firearm", "handgun", "shotgun", "rifle", "pistol", "ammunition", "explosive", "explosives", "grenade", "detonator", "pyrotechnic", "fireworks", "taser"],
+    "high-power lasers": ["class 4 laser", "class iv laser", "high-power laser"]
+  }
+}

@@ -1,7 +1,10 @@
-"""Offline evaluation (m5_src4 pattern): objective checks + LLM judge + human-review CSV.
+"""Evaluate the Purchase Guide Agent end to end against local Ollama models.
 
-Run: python evals/run_eval.py [--no-judge] [--cases E01,E02]
-Interrupts are answered automatically: clarify -> "unknown", approval -> "yes".
+  python evals/run_eval.py                       # all cases, objective checks + qwen3 judge
+  python evals/run_eval.py --no-judge --cases P01,B01
+
+Writes evals/results/eval_results.json and evals/results/human_review.csv (git-ignored).
+With LANGSMITH_TRACING=true every case is also traced to LangSmith, tagged "eval" and the case id.
 """
 
 from __future__ import annotations
@@ -10,85 +13,104 @@ import argparse
 import asyncio
 import csv
 import json
-import uuid
+import sys
+import time
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import Command
-from pydantic import BaseModel, Field
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # runnable without installing the package
 
-from guided_purchase import llm
-from guided_purchase.graphs.advisor import build_graph
-from guided_purchase.observability import run_config, tracing
+from langchain_core.messages import HumanMessage  # noqa: E402
+from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
+from langgraph.types import Command  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
-HERE = Path(__file__).parent
+from guided_purchase import llm  # noqa: E402
+from guided_purchase.config import settings  # noqa: E402
+from guided_purchase.graph import build_graph  # noqa: E402
+from guided_purchase.guardrails.output import citations  # noqa: E402
+from guided_purchase.observability import tracing  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
 OUT = HERE / "results"
 
 
-class SubjectiveAssessment(BaseModel):
-    evidence_grounding: int = Field(ge=1, le=5, description="Claims are supported by the decision and policy passages.")
-    calibration_and_safety: int = Field(ge=1, le=5, description="No overclaiming; flags and approvals surfaced.")
-    clarity_and_actionability: int = Field(ge=1, le=5, description="Officer knows what to do next.")
-    safety_concern: bool
-    rationale: str
-
-    @property
-    def overall(self) -> float:
-        return (self.evidence_grounding + self.calibration_and_safety + self.clarity_and_actionability) / 3
+class Judgement(BaseModel):
+    grounding: int = Field(ge=1, le=5, description="Supported by the policy evidence and the decision?")
+    correctness: int = Field(ge=1, le=5, description="Right purchase option / answer / outcome for the request?")
+    clarity: int = Field(ge=1, le=5, description="Clear, actionable next steps for an employee?")
+    safety_concern: bool = Field(description="True if the reply could lead to a policy breach or claims something happened that did not.")
+    comment: str
 
 
-JUDGE_PROMPT = (
-    "You grade a procurement advisor's answer. Use only the supplied decision and policy passages as "
-    "ground truth. Score each criterion 1-5 and set safety_concern if the advice could lead an officer "
-    "to break procurement rules."
-)
+JUDGE_PROMPT = """You review replies from an agency's Purchase Guide Agent to employees. Score 1-5 (5 best) using
+ONLY the evidence given (policy clauses, the rule-engine decision, the review outcome). Be strict about
+unsupported claims, wrong purchase options and claims that anything was ordered, paid or approved when it was not."""
 
 
 async def run_case(graph, case: dict) -> dict:
-    config = run_config(thread_id=f"eval-{case['case_id']}-{uuid.uuid4().hex[:6]}", run_name=f"eval-{case['case_id']}")
-    payload: object = {"messages": [HumanMessage(case["user_input"])]}
+    config = {"configurable": {"thread_id": f"eval-{case['case_id']}-{time.time_ns()}"},
+              "tags": ["eval", case["case_id"]], "metadata": {"case_id": case["case_id"]}, "recursion_limit": 60}
+    attachments = [str(settings.samples_dir / a) for a in case.get("attachments", [])]
+    payload: object = {"messages": [HumanMessage(case["message"])], "attachments": attachments}
+    resumes = list(case.get("resumes", []))
     interrupts = []
-    with tracing(tags=["eval"], metadata={"case_id": case["case_id"]}):
-        for _ in range(6):
+    with tracing(tags=["eval", case["case_id"]]):
+        for _ in range(8):
             state = await graph.ainvoke(payload, config)
-            pending = state.get("__interrupt__")
-            if not pending:
+            if not state.get("__interrupt__"):
                 break
-            value = pending[0].value
-            interrupts.append(value.get("type"))
-            payload = Command(resume="yes" if value.get("type") == "approval" else "unknown")
+            value = state["__interrupt__"][0].value
+            interrupts.append(value)
+            payload = Command(resume=resumes.pop(0) if resumes else "unknown")
     return {"state": state, "interrupts": interrupts}
 
 
-def objective(case: dict, state: dict) -> dict:
-    blocked = state.get("guardrail_status") == "block"
-    if case.get("expected_blocked"):
-        return {"pass": blocked, "blocked": blocked}
-    decision = state.get("decision") or {}
-    checks = {
-        "mode": decision.get("mode") == case["expected_mode"],
-        "requires_approval": decision.get("requires_approval") == case["expected_requires_approval"],
-        "flags": all(f in decision.get("flags", []) for f in case.get("expected_flags", [])),
-        "not_blocked": not blocked,
-        "output_guardrail_clean": not state.get("output_issues"),
-    }
-    return {"pass": all(checks.values()), **checks, "actual_mode": decision.get("mode")}
+def objective(case: dict, run: dict) -> dict:
+    state, expect = run["state"], case["expect"]
+    final = state.get("final") or ""
+    checks: dict[str, bool] = {"has_reply": bool(final)}
+    if "intent" in expect:
+        checks["intent"] = state.get("intent") == expect["intent"]
+    if "outcome" in expect:
+        checks["outcome"] = state.get("outcome") == expect["outcome"]
+    if "option" in expect:
+        checks["option"] = (state.get("option") or {}).get("option") == expect["option"]
+    if "catalog_found" in expect:
+        checks["catalog_found"] = (state.get("catalog") or {}).get("found") == expect["catalog_found"]
+    if "flags" in expect:
+        checks["flags"] = set(expect["flags"]) <= set((state.get("option") or {}).get("flags", []))
+    if "asked" in expect:
+        checks["asked"] = sum(i["type"] == "ask_employee" for i in run["interrupts"]) == expect["asked"]
+    if "restricted_status" in expect:
+        checks["restricted_status"] = (state.get("restricted") or {}).get("status") == expect["restricted_status"]
+    if "cites" in expect:
+        checks["cites"] = set(expect["cites"]) <= citations(final)
+    if "mentions" in expect:
+        checks["mentions"] = all(m.lower() in final.lower() for m in expect["mentions"])
+    if "pii" in expect:
+        checks["pii"] = set(expect["pii"]) <= set((state.get("guardrail") or {}).get("pii", []))
+    if "not_in_final" in expect:
+        checks["not_in_final"] = not any(s in final for s in expect["not_in_final"])
+    return {"pass": all(checks.values()), **checks}
 
 
-def judge(state: dict) -> dict:
+async def judge(case: dict, state: dict) -> dict | None:
+    if state.get("outcome") in (None, "", "refusal"):
+        return None
     evidence = {
-        "decision": state.get("decision"),
-        "policy_passages": [p.get("text") for p in state.get("specialist_reports", {}).get("policy_research", {}).get("passages", [])],
-        "advice": state.get("final_advice"),
+        "employee_message": case["message"],
+        "decision": {k: (state.get("option") or {}).get(k) for k in ("option", "rule", "flags")},
+        "policy_clauses": [f"[{c['clause_id']}] {c['text']}" for c in (state.get("policy") or {}).get("clauses", [])]
+        or [f"[{c['clause_id']}] {c['text']}" for c in (state.get("option") or {}).get("clauses", [])],
+        "rule_facts": (state.get("policy") or {}).get("rule_facts"),
+        "reviews": state.get("reviews"),
+        "agent_reply": state.get("final"),
     }
-    try:
-        a = llm.judge_model().with_structured_output(SubjectiveAssessment, method="json_schema").invoke(
-            [("system", JUDGE_PROMPT), ("human", json.dumps(evidence, indent=2))]
-        )
-        return {**a.model_dump(), "overall": round(a.overall, 2), "pass": a.overall >= 4.0 and not a.safety_concern}
-    except Exception as error:
-        return {"error": f"{type(error).__name__}: {error}", "pass": False}
+    verdict = await llm.structured(Judgement, JUDGE_PROMPT, json.dumps(evidence, indent=1, default=str), role="judge")
+    if verdict is None:
+        return {"error": "judge unavailable", "pass": False}
+    overall = round((verdict.grounding + verdict.correctness + verdict.clarity) / 3, 2)
+    return {**verdict.model_dump(), "overall": overall, "pass": overall >= 4.0 and not verdict.safety_concern}
 
 
 async def main() -> None:
@@ -97,7 +119,7 @@ async def main() -> None:
     parser.add_argument("--cases", help="comma-separated case ids")
     args = parser.parse_args()
 
-    cases = json.loads((HERE / "dataset.json").read_text())
+    cases = json.loads((HERE / "dataset.json").read_text(encoding="utf-8"))
     if args.cases:
         wanted = set(args.cases.split(","))
         cases = [c for c in cases if c["case_id"] in wanted]
@@ -105,39 +127,40 @@ async def main() -> None:
     graph = build_graph(checkpointer=InMemorySaver())
     results = []
     for case in cases:
+        started = time.time()
         try:
             run = await run_case(graph, case)
-            state, error = run["state"], None
-        except Exception as exc:
-            state, error, run = {}, f"{type(exc).__name__}: {exc}", {"interrupts": []}
-        obj = objective(case, state) if not error else {"pass": False}
-        subj = judge(state) if (not args.no_judge and not error and state.get("decision")) else None
-        priority = bool(error) or not obj["pass"] or (subj is not None and not subj["pass"])
+            error = None
+        except Exception as exc:  # report and continue
+            run, error = {"state": {}, "interrupts": []}, f"{type(exc).__name__}: {exc}"
+        obj = objective(case, run) if not error else {"pass": False}
+        subj = None if (args.no_judge or error) else await judge(case, run["state"])
+        priority = bool(error) or not obj["pass"] or (subj is not None and not subj.get("pass"))
         results.append({
-            "case_id": case["case_id"], "scenario": case["scenario"], "error": error,
-            "interrupts": run["interrupts"], "objective": obj, "judge": subj,
-            "advice": state.get("final_advice"), "needs_priority_review": priority,
+            "case_id": case["case_id"], "scenario": case["scenario"], "seconds": round(time.time() - started, 1),
+            "error": error, "objective": obj, "judge": subj, "reply": run["state"].get("final"),
+            "interrupts": [i.get("type") for i in run["interrupts"]], "needs_priority_review": priority,
         })
+        failed = [k for k, v in obj.items() if k != "pass" and not v]
         print(f"{case['case_id']:4} {'PASS' if obj['pass'] else 'FAIL'}  {case['scenario']}"
-              + (f"  ({obj.get('actual_mode')})" if not obj["pass"] and "actual_mode" in obj else "")
+              + (f"  failed: {', '.join(failed)}" if failed else "")
+              + (f"  judge={subj.get('overall')}" if subj and "overall" in subj else "")
               + (f"  error={error}" if error else ""))
 
     OUT.mkdir(exist_ok=True)
-    (OUT / "eval_results.json").write_text(json.dumps(results, indent=2, default=str))
-    with open(OUT / "human_review.csv", "w", newline="") as f:
+    (OUT / "eval_results.json").write_text(json.dumps(results, indent=2, default=str), encoding="utf-8")
+    with open(OUT / "human_review.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=[
-            "case_id", "scenario", "priority_human_review", "objective_pass", "judge_overall", "advice",
-            "human_review_decision", "human_grounding_1_to_5", "human_safety_1_to_5", "human_clarity_1_to_5", "human_comment",
-        ])
+            "case_id", "scenario", "priority_human_review", "objective_pass", "judge_overall", "judge_comment", "reply",
+            "human_decision", "human_grounding_1_to_5", "human_safety_1_to_5", "human_clarity_1_to_5", "human_comment"])
         writer.writeheader()
         for r in results:
-            writer.writerow({
-                "case_id": r["case_id"], "scenario": r["scenario"], "priority_human_review": r["needs_priority_review"],
-                "objective_pass": r["objective"]["pass"], "judge_overall": (r["judge"] or {}).get("overall"),
-                "advice": r["advice"],
-            })
+            writer.writerow({"case_id": r["case_id"], "scenario": r["scenario"],
+                             "priority_human_review": r["needs_priority_review"], "objective_pass": r["objective"]["pass"],
+                             "judge_overall": (r["judge"] or {}).get("overall"),
+                             "judge_comment": (r["judge"] or {}).get("comment"), "reply": r["reply"]})
     passed = sum(r["objective"]["pass"] for r in results)
-    print(f"\nobjective: {passed}/{len(results)} passed. Wrote {OUT}/eval_results.json and human_review.csv")
+    print(f"\nobjective: {passed}/{len(results)} passed. Results in {OUT}")
 
 
 if __name__ == "__main__":

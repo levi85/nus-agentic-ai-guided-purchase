@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purchase Guide Agent</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2433; --muted: #667085; --line: #e4e7ec;
+    --accent: #3b5bdb; --accent-ink: #ffffff;
+    --guard: #ef4444; --guard-bg: #fff1f1; --rag: #0d9488; --rag-bg: #e9fbf6;
+    --react: #7c5cdb; --react-bg: #f3efff; --human: #d97706; --human-bg: #fff6e6;
+    --ok: #16a34a; --ok-bg: #ecfdf3;
+    --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+  header .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #eef1f6; color: var(--muted); white-space: nowrap; }
+  .chip.on { background: var(--ok-bg); color: var(--ok); }
+  nav { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; padding: 10px 12px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+  nav button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  nav .badge { background: var(--human); color: #fff; border-radius: 999px; font-size: 11px; padding: 0 6px; margin-left: 4px; }
+  main { padding: 16px 20px; }
+  .tab { display: none; } .tab.active { display: block; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; height: calc(100vh - 128px); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .panel h2 .spacer { flex: 1; }
+  .scroll { overflow-y: auto; padding: 14px; flex: 1; min-height: 0; }
+  .msg { max-width: 88%; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.employee { margin-left: auto; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 4px; }
+  .msg.agent { background: #f2f4f7; border-bottom-left-radius: 4px; }
+  .msg.question { background: var(--react-bg); border: 1px solid #ddd3ff; }
+  .msg .att { display: block; font-size: 12px; opacity: .85; margin-top: 4px; }
+  .empty { color: var(--muted); text-align: center; margin-top: 40px; }
+  .empty ul { list-style: none; padding: 0; margin: 12px auto 0; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .empty li.suggest { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; background: #fff; color: var(--ink); }
+  .empty li.suggest:hover { border-color: var(--accent); color: var(--accent); }
+  .banner { margin: 0 14px 10px; padding: 10px 12px; border-radius: 8px; background: var(--human-bg); border: 1px solid #f7d9a6; color: #7a4a00; display: none; }
+  .composer { border-top: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .composer .row { display: flex; gap: 8px; align-items: center; }
+  textarea { flex: 1; resize: none; height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  textarea:focus, input:focus, select:focus { outline: 2px solid #c7d2fe; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; color: var(--ink); }
+  button.approve { background: var(--ok); color: #fff; border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+  button.reject { background: var(--guard); color: #fff; border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+  select, input[type=text] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  .files { font-size: 12px; color: var(--muted); }
+  .files span { background: #eef1f6; border-radius: 6px; padding: 2px 6px; margin-right: 4px; }
+  .step { display: grid; grid-template-columns: 10px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .step .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
+  .step .label { font-weight: 600; font-size: 13px; }
+  .step .detail { color: var(--muted); font-size: 12.5px; font-family: var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .b-core .dot { background: #98a2b3; } .b-guard .dot { background: var(--guard); }
+  .b-policy .dot { background: var(--rag); } .b-purchase .dot { background: var(--react); } .b-restricted .dot { background: var(--human); }
+  .turn-sep { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin: 10px 0 2px; }
+  .summary { border-top: 1px solid var(--line); padding: 10px 14px; font-size: 12.5px; max-height: 38%; overflow-y: auto; }
+  .summary table { border-collapse: collapse; width: 100%; }
+  .summary td { padding: 2px 6px 2px 0; vertical-align: top; }
+  .summary td:first-child { color: var(--muted); width: 130px; }
+  .pill { display: inline-block; font-size: 11.5px; border-radius: 999px; padding: 1px 8px; font-weight: 600; }
+  .pill.awaiting_expert, .pill.awaiting_executive { background: var(--human-bg); color: var(--human); }
+  .pill.approved, .pill.draft, .pill.open { background: var(--ok-bg); color: var(--ok); }
+  .pill.rejected { background: var(--guard-bg); color: var(--guard); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+  .card dl { display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; margin: 8px 0; font-size: 13px; }
+  .card dt { color: var(--muted); } .card dd { margin: 0; }
+  .card .req { background: #f8f9fb; border-radius: 8px; padding: 8px; font-size: 12.5px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  .card form { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .card form .row { display: flex; gap: 8px; }
+  .card form input[type=text] { flex: 1; }
+  table.data { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 20px; font-size: 13px; }
+  table.data th, table.data td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.data th { background: #f8f9fb; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+  h2.section { font-size: 14px; margin: 4px 0 10px; }
+  .spinner { width: 14px; height: 14px; border: 2px solid #c7d2fe; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; display: none; }
+  .busy .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; height: auto; } .panel { height: 70vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Purchase Guide Agent</h1>
+  <div class="chips" id="chips"></div>
+</header>
+<nav>
+  <button data-tab="employee" class="active">Employee chat</button>
+  <button data-tab="reviewer">Reviewer console <span class="badge" id="caseBadge" hidden>0</span></button>
+  <button data-tab="records">Records</button>
+</nav>
+<main>
+  <section class="tab active" id="tab-employee">
+    <div class="grid">
+      <div class="panel">
+        <h2>Conversation <span class="spacer"></span><span class="spinner" id="spin"></span>
+          <button class="ghost" id="newConv" title="Start a new conversation">New conversation</button></h2>
+        <div class="scroll" id="chat"></div>
+        <div class="banner" id="banner"></div>
+        <div class="composer">
+          <div class="row">
+            <textarea id="input" placeholder="Ask a policy question, or describe what you need to buy..."></textarea>
+            <button class="primary" id="send">Send</button>
+          </div>
+          <div class="row">
+            <label class="ghost" style="cursor:pointer">Attach quote PDF<input type="file" id="file" accept="application/pdf" multiple hidden></label>
+            <select id="sample"><option value="">or use a sample quote...</option></select>
+            <div class="files" id="files"></div>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Agent trace</h2>
+        <div class="scroll" id="trace"><div class="empty">Each step of the graph appears here as it runs.</div></div>
+        <div class="summary" id="summary" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-reviewer">
+    <p style="color:var(--muted);margin-top:0">Restricted-item cases (clause PM-9). The safety expert reviews first, then the Purchase Executive decides.
+      Decisions resume the paused agent thread, and the employee sees the outcome in their chat.</p>
+    <div class="cards" id="cases"></div>
+  </section>
+
+  <section class="tab" id="tab-records">
+    <h2 class="section">Draft purchase requisitions</h2>
+    <table class="data" id="prs"></table>
+    <h2 class="section">Escalations to procurement staff</h2>
+    <table class="data" id="escs"></table>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const GUARD_NODES = new Set(["input_guardrail", "refuse", "output_guardrail"]);
+
+let threadId = localStorage.getItem("gp-thread") || newThreadId();
+let pendingInterrupt = null;
+let pollTimer = null;
+let busy = false;
+
+function newThreadId() { const id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())); localStorage.setItem("gp-thread", id); return id; }
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "reviewer") loadCases();
+  if (b.dataset.tab === "records") loadRecords();
+});
+
+// ---------------------------------------------------------------- header chips
+async function loadHealth() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    const chips = $("chips"); chips.replaceChildren();
+    const add = (t, on) => chips.append(el("span", "chip" + (on ? " on" : ""), t));
+    add("chat: " + h.chat_model, true); add("judge: " + h.judge_model, true); add("embed: " + h.embed_model, true);
+    add("index: " + (h.indexes.startsWith("ready") ? "ready" : h.indexes), h.indexes.startsWith("ready"));
+    add("web search: " + (h.web_search ? "on" : "off"), h.web_search);
+    add("LangSmith: " + (h.tracing ? "on" : "off"), h.tracing);
+    add("MCP: " + h.mcp, true);
+    if (!h.indexes.startsWith("ready") && !h.indexes.startsWith("error")) setTimeout(loadHealth, 3000);
+  } catch (e) { /* server restarting */ }
+}
+
+// ---------------------------------------------------------------- samples + files
+async function loadSamples() {
+  const names = await (await fetch("/api/samples")).json();
+  for (const n of names) $("sample").append(new Option(n, n));
+}
+$("file").onchange = $("sample").onchange = renderFiles;
+function renderFiles() {
+  const f = $("files"); f.replaceChildren();
+  for (const file of $("file").files) f.append(el("span", null, file.name));
+  if ($("sample").value) f.append(el("span", null, $("sample").value + " (sample)"));
+}
+function clearFiles() { $("file").value = ""; $("sample").value = ""; renderFiles(); }
+
+// ---------------------------------------------------------------- chat rendering
+function renderMessages(messages, interrupt) {
+  const chat = $("chat"); chat.replaceChildren();
+  if (!messages.length) {
+    const e = el("div", "empty", "Try one of these:");
+    const ul = el("ul");
+    [["How many quotations do I need for a S$8,000 purchase?", ""],
+     ["Please check the attached quote.", "quote_laptops_period_contract.pdf"],
+     ["I need to buy 2 x 500 g sodium azide for the lab", ""],
+     ["Can I accept a hamper from a supplier at Chinese New Year?", ""]].forEach(([t, sample]) => {
+      const li = el("li", "suggest", sample ? `${t}  (+ ${sample})` : t);
+      li.onclick = () => { $("input").value = t; $("sample").value = sample; renderFiles(); $("input").focus(); };
+      ul.append(li);
+    });
+    e.append(ul); chat.append(e);
+  }
+  for (const m of messages) chat.append(el("div", "msg " + m.role, m.text));
+  if (interrupt && interrupt.type === "ask_employee") chat.append(el("div", "msg agent question", interrupt.question));
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function setBanner(interrupt) {
+  const b = $("banner");
+  clearInterval(pollTimer); pollTimer = null;
+  if (interrupt && interrupt.type !== "ask_employee") {
+    b.style.display = "block";
+    b.textContent = `Paused for ${interrupt.role} review (case ${interrupt.case_id}). The thread is saved; ` +
+      `open the Reviewer console to act on it. This chat updates automatically.`;
+    pollTimer = setInterval(refreshThread, 4000);
+  } else { b.style.display = "none"; }
+  $("input").placeholder = interrupt && interrupt.type === "ask_employee"
+    ? "Answer the agent's question (you can also attach the quote PDF)..."
+    : "Ask a policy question, or describe what you need to buy...";
+}
+
+function addStep(ev) {
+  const trace = $("trace");
+  if (trace.querySelector(".empty")) trace.replaceChildren();
+  const branch = GUARD_NODES.has(ev.node) ? "guard" : ev.branch;
+  const row = el("div", "step b-" + branch);
+  row.append(el("span", "dot"));
+  const body = el("div"); body.append(el("div", "label", ev.label)); if (ev.detail) body.append(el("div", "detail", ev.detail));
+  row.append(body); trace.append(row); trace.scrollTop = trace.scrollHeight;
+}
+
+function renderSummary(s) {
+  const box = $("summary");
+  if (!s || !s.intent) { box.hidden = true; return; }
+  const rows = [["Intent", s.intent], ["Outcome", s.outcome || "(in progress)"]];
+  const f = s.fields || {};
+  if (Object.keys(f).length) {
+    for (const k of ["product_description", "quantity", "purchase_amount", "need_by_date", "supplier"]) {
+      if (f[k] != null) rows.push([k.replace(/_/g, " "), String(f[k]) + (s.field_sources && s.field_sources[k] ? `  (from ${s.field_sources[k]})` : "")]);
+    }
+  }
+  if (s.option && s.option.option) rows.push(["Purchase option", s.option.option + " - " + s.option.rule]);
+  if (s.catalog && s.catalog.found != null) rows.push(["Catalogue (L1)", s.catalog.found ? `${s.catalog.best.name} / ${s.catalog.best.supplier}` : "not found"]);
+  if (s.web && s.web.enabled !== undefined && !(s.catalog && s.catalog.found)) rows.push(["Web (L2)", s.web.note || `${(s.web.results || []).length} results`]);
+  if (s.recommendation && s.recommendation.pr_id) rows.push(["Draft PR", s.recommendation.pr_id]);
+  if (s.restricted && s.restricted.case_id) rows.push(["Restricted case", `${s.restricted.case_id} - ${s.restricted.status}`]);
+  if (s.escalation && s.escalation.ticket_id) rows.push(["Escalation", s.escalation.ticket_id]);
+  if (s.policy && s.policy.clauses && s.policy.clauses.length) rows.push(["Clauses", s.policy.clauses.join(", ") + (s.policy.grounded === false ? " (not grounded)" : "")]);
+  if (s.output_issues && s.output_issues.length) rows.push(["Output guardrail", s.output_issues.join("; ")]);
+  const t = el("table");
+  for (const [k, v] of rows) { const tr = el("tr"); tr.append(el("td", null, k), el("td", null, v)); t.append(tr); }
+  box.replaceChildren(t); box.hidden = false;
+}
+
+function applyView(view) {
+  // A paused review finished in the Reviewer console: show those steps in this employee's trace too.
+  const was = pendingInterrupt, s = view.summary || {};
+  if (was && was.type !== "ask_employee" && (!view.interrupt || view.interrupt.type !== was.type) && s.reviews) {
+    if (was.type === "expert_review" && s.reviews.expert)
+      addStep({ node: "expert_review", label: "Human expert review", branch: "restricted", detail: `${s.reviews.expert.decision}${s.reviews.expert.note ? " - " + s.reviews.expert.note : ""}` });
+    if (s.reviews.executive)
+      addStep({ node: "executive_decision", label: "Purchase Executive decision", branch: "restricted", detail: `${s.reviews.executive.decision}${s.reviews.executive.note ? " - " + s.reviews.executive.note : ""}` });
+    if (!view.interrupt) addStep({ node: "output_guardrail", label: "Output guardrail", branch: "core", detail: (s.output_issues || []).length ? "replaced draft" : "pass" });
+  }
+  pendingInterrupt = view.interrupt;
+  renderMessages(view.messages || [], view.interrupt);
+  setBanner(view.interrupt);
+  renderSummary(view.summary);
+}
+
+async function refreshThread() {
+  if (busy) return;
+  const view = await (await fetch(`/api/threads/${threadId}`)).json();
+  applyView(view);
+}
+
+// ---------------------------------------------------------------- streaming
+async function streamTo(url, form, onStep) {
+  const res = await fetch(url, { method: "POST", body: form });
+  if (!res.ok) { const t = await res.text(); throw new Error(t || res.statusText); }
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ""; let done = null;
+  while (true) {
+    const { value, done: end } = await reader.read();
+    if (end) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "step") onStep(ev);
+      else if (ev.type === "done") done = ev;
+      else if (ev.type === "error") throw new Error(ev.message);
+    }
+  }
+  return done;
+}
+
+function setBusy(on) { busy = on; $("send").disabled = on; document.body.classList.toggle("busy", on); }
+
+async function send() {
+  const text = $("input").value.trim();
+  const hasFiles = $("file").files.length || $("sample").value;
+  if ((!text && !hasFiles) || busy) return;
+  const form = new FormData();
+  form.append("thread_id", threadId);
+  for (const f of $("file").files) form.append("files", f);
+  form.append("samples", $("sample").value);
+  const shown = text || "Please check the attached quotation.";
+  let url = "/api/chat";
+  if (pendingInterrupt && pendingInterrupt.type === "ask_employee") {
+    url = "/api/resume"; form.append("value", JSON.stringify(shown));
+  } else {
+    form.append("message", shown);
+    const trace = $("trace"); if (!trace.querySelector(".empty")) trace.append(el("div", "turn-sep", "new turn"));
+  }
+  // optimistic echo
+  const chat = $("chat"); if (chat.querySelector(".empty")) chat.replaceChildren();
+  const bubble = el("div", "msg employee", shown);
+  const names = [...$("file").files].map(f => f.name).concat($("sample").value ? [$("sample").value] : []);
+  if (names.length) bubble.append(el("span", "att", "Attached: " + names.join(", ")));
+  chat.append(bubble); chat.scrollTop = chat.scrollHeight;
+  $("input").value = ""; clearFiles(); setBusy(true);
+  try {
+    const view = await streamTo(url, form, addStep);
+    if (view) applyView(view);
+  } catch (e) {
+    chat.append(el("div", "msg agent", "Error: " + e.message));
+  } finally { setBusy(false); loadCaseBadge(); }
+}
+$("send").onclick = send;
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("newConv").onclick = () => { threadId = newThreadId(); $("trace").replaceChildren(el("div", "empty", "Each step of the graph appears here as it runs.")); applyView({ messages: [], interrupt: null, summary: null }); };
+
+// ---------------------------------------------------------------- reviewer console
+async function loadCaseBadge() {
+  const cases = await (await fetch("/api/cases")).json();
+  const open = cases.filter(c => c.status.startsWith("awaiting")).length;
+  $("caseBadge").hidden = !open; $("caseBadge").textContent = open;
+  return cases;
+}
+
+async function loadCases() {
+  const cases = await loadCaseBadge();
+  const box = $("cases"); box.replaceChildren();
+  if (!cases.length) { box.append(el("div", "empty", "No restricted-item cases yet.")); return; }
+  for (const c of cases) {
+    const card = el("div", "card");
+    const h = el("h3", null, c.id); h.append(el("span", "pill " + c.status, c.status.replace("_", " "))); card.append(h);
+    const dl = el("dl");
+    const reviews = (c.data && c.data.reviews) || {};
+    const add = (k, v) => { if (v) { dl.append(el("dt", null, k), el("dd", null, v)); } };
+    add("Item", c.item); add("Category", c.category); add("Why flagged", c.reason);
+    add("Matched terms", (c.data.matched_terms || []).join(", "));
+    add("Created", c.created_at.replace("T", " ").slice(0, 16) + " UTC");
+    if (reviews.expert) add("Safety expert", `${reviews.expert.decision}${reviews.expert.note ? " - " + reviews.expert.note : ""} (${reviews.expert.reviewer || "?"})`);
+    if (reviews.executive) add("Purchase Exec.", `${reviews.executive.decision}${reviews.executive.note ? " - " + reviews.executive.note : ""} (${reviews.executive.reviewer || "?"})`);
+    card.append(dl);
+    if (c.status.startsWith("awaiting")) card.append(reviewForm(c));
+    box.append(card);
+  }
+}
+
+function reviewForm(c) {
+  const role = c.status === "awaiting_expert" ? "Safety expert" : "Purchase Executive";
+  const form = el("form");
+  form.append(el("strong", null, `Act as ${role}`));
+  const note = el("input"); note.type = "text"; note.placeholder = role === "Safety expert" ? "Recommendation / conditions (e.g. store in locked cabinet)" : "Decision note";
+  const who = el("input"); who.type = "text"; who.placeholder = "Your name"; who.value = localStorage.getItem("gp-reviewer") || "";
+  const row = el("div", "row"); row.append(note);
+  const row2 = el("div", "row"); row2.append(who);
+  const approve = el("button", "approve", "Approve"); approve.type = "button";
+  const reject = el("button", "reject", "Reject"); reject.type = "button";
+  row2.append(approve, reject);
+  const status = el("div", "files");
+  form.append(row, row2, status);
+  const act = async (decision) => {
+    approve.disabled = reject.disabled = true; status.textContent = "Resuming the agent thread...";
+    localStorage.setItem("gp-reviewer", who.value);
+    const fd = new FormData();
+    fd.append("thread_id", c.thread_id);
+    fd.append("value", JSON.stringify({ decision, note: note.value, reviewer: who.value || role }));
+    try {
+      await streamTo("/api/resume", fd, () => {});
+      if (c.thread_id === threadId) refreshThread();
+      loadCases();
+    } catch (e) { status.textContent = "Error: " + e.message; approve.disabled = reject.disabled = false; }
+  };
+  approve.onclick = () => act("approve"); reject.onclick = () => act("reject");
+  return form;
+}
+
+// ---------------------------------------------------------------- records
+function table(id, rows, cols) {
+  const t = $(id); t.replaceChildren();
+  const head = el("tr"); cols.forEach(([, label]) => head.append(el("th", null, label))); t.append(head);
+  if (!rows.length) { const tr = el("tr"); const td = el("td", null, "None yet."); td.colSpan = cols.length; tr.append(td); t.append(tr); return; }
+  for (const r of rows) {
+    const tr = el("tr");
+    for (const [key] of cols) {
+      const v = typeof key === "function" ? key(r) : r[key];
+      const td = el("td");
+      if (key === "status") td.append(el("span", "pill " + v, v)); else td.textContent = v == null ? "" : v;
+      tr.append(td);
+    }
+    t.append(tr);
+  }
+}
+async function loadRecords() {
+  const r = await (await fetch("/api/records")).json();
+  table("prs", r.purchase_requests, [["id", "PR"], ["status", "Status"], ["purchase_option", "Option"],
+    [x => { const d = JSON.parse(x.data); return `${d.quantity} x ${d.product_description}`; }, "Requirement"],
+    [x => "S$" + Number(JSON.parse(x.data).purchase_amount).toLocaleString(undefined, { minimumFractionDigits: 2 }), "Amount"],
+    [x => JSON.parse(x.data).supplier || "", "Supplier"], [x => JSON.parse(x.data).period_contract || "", "Period contract"],
+    [x => x.created_at.slice(0, 16).replace("T", " "), "Created (UTC)"]]);
+  table("escs", r.escalations, [["id", "Ticket"], ["status", "Status"], ["question", "Question"], ["reason", "Reason"],
+    [x => x.created_at.slice(0, 16).replace("T", " "), "Created (UTC)"]]);
+}
+
+// ---------------------------------------------------------------- boot
+loadHealth(); loadSamples(); refreshThread(); loadCaseBadge();
+setInterval(loadCaseBadge, 10000);
+</script>
+</body>
+</html>

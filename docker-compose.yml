@@ -1,0 +1,22 @@
+# PostgreSQL for the optional Aegra deployment (`aegra dev` starts it automatically, or `docker compose up -d`).
+# Not needed for the CLI or the local web app, which persist to SQLite under var/.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: purchase-guide-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aegra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aegra_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-aegra}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aegra}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

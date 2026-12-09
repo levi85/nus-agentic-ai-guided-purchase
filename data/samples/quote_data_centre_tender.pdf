@@ -1,0 +1,64 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1621 >>
+stream
+BT /F2 16 Tf 50.0 790.0 Td (Merlion Systems Integration) Tj ET
+BT /F1 10 Tf 50.0 772.0 Td (88 Sample Boulevard, Singapore 500088) Tj ET
+BT /F2 14 Tf 50.0 742.0 Td (QUOTATION) Tj ET
+BT /F1 10 Tf 50.0 720.0 Td (Quotation No: MSI-DC-2612) Tj ET
+BT /F1 10 Tf 50.0 704.0 Td (Quote Date: 2026-12-01) Tj ET
+BT /F1 10 Tf 50.0 688.0 Td (Valid until: 2027-01-31) Tj ET
+BT /F1 10 Tf 50.0 664.0 Td (To: Procurement Office, Example Agency) Tj ET
+BT /F1 10 Tf 50.0 648.0 Td (1 Example Road, Singapore 000001) Tj ET
+BT /F2 10 Tf 50.0 618.0 Td (Description) Tj ET
+BT /F2 10 Tf 330.0 618.0 Td (Qty) Tj ET
+BT /F2 10 Tf 390.0 618.0 Td (Unit Price \(S$\)) Tj ET
+BT /F2 10 Tf 490.0 618.0 Td (Amount \(S$\)) Tj ET
+BT /F1 10 Tf 50.0 600.0 Td (2U Rack Server, dual CPU, 256GB RAM) Tj ET
+BT /F1 10 Tf 330.0 600.0 Td (8) Tj ET
+BT /F1 10 Tf 390.0 600.0 Td (18,500.00) Tj ET
+BT /F1 10 Tf 490.0 600.0 Td (148,000.00) Tj ET
+BT /F1 10 Tf 50.0 584.0 Td (48-port Network Switch) Tj ET
+BT /F1 10 Tf 330.0 584.0 Td (4) Tj ET
+BT /F1 10 Tf 390.0 584.0 Td (3,200.00) Tj ET
+BT /F1 10 Tf 490.0 584.0 Td (12,800.00) Tj ET
+BT /F1 10 Tf 330.0 558.0 Td (Subtotal) Tj ET
+BT /F1 10 Tf 490.0 558.0 Td (S$ 160,800.00) Tj ET
+BT /F1 10 Tf 330.0 542.0 Td (GST 9%) Tj ET
+BT /F1 10 Tf 490.0 542.0 Td (S$ 14,472.00) Tj ET
+BT /F2 10 Tf 330.0 526.0 Td (Grand Total \(incl. GST\)) Tj ET
+BT /F2 10 Tf 490.0 526.0 Td (S$ 175,272.00) Tj ET
+BT /F1 10 Tf 50.0 496.0 Td (Delivery lead time: 8 weeks) Tj ET
+BT /F1 10 Tf 50.0 480.0 Td (Payment terms: 30 days from invoice) Tj ET
+BT /F1 8 Tf 50.0 454.0 Td (Prices in Singapore dollars. This quotation is illustrative sample data.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000001923 00000 n 
+0000002020 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+2122
+%%EOF

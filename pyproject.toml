@@ -1,31 +1,32 @@
 [project]
 name = "guided-purchase"
-version = "0.1.0"
-description = "LangGraph agent that advises which procurement mode to use (SVP, Quotation, Tender, Limited)."
+version = "0.2.0"
+description = "Purchase Guide Agent: LangGraph agent for policy Q&A, purchase checks and restricted-item review."
+readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "langgraph>=1.2,<2.0",
     "langgraph-checkpoint>=4.0,<5.0",
-    "langchain[mcp]>=1.5,<2.0",
+    "langgraph-checkpoint-sqlite>=3.0",
     "langchain-core>=1.9,<2.0",
     "langchain-ollama>=1.2,<2.0",
-    "langchain-chroma>=1.2,<2.0",
-    "langchain-text-splitters>=1.2,<2.0",
     "langchain-tavily>=0.2,<0.3",
     "chromadb>=1.5,<2.0",
     "langsmith>=0.16,<0.17",
     "fastmcp>=4.2,<5.0",
-    "a2a-sdk>=1.4,<2.0",
+    "pypdf>=6.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.20",
+    "aiosqlite>=0.20",
     "httpx>=0.28",
-    "uvicorn>=0.54",
-    "starlette>=1.0",
-    "pydantic>=2.14,<3.0",
-    "python-dotenv>=1.2,<2.0",
+    "pydantic>=2.11,<3.0",
+    "python-dotenv>=1.0,<2.0",
 ]
 
 [project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "fpdf2>=2.8"]
 deploy = ["aegra-cli>=0.13.2,<0.14", "langgraph-sdk>=0.4,<0.5"]
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 
 [project.scripts]
 guided-purchase = "guided_purchase.cli:main"
@@ -37,6 +38,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["guided_purchase*"]
+
+[tool.setuptools.package-data]
+guided_purchase = ["web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
