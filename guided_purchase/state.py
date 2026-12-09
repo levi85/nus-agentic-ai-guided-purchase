@@ -2,75 +2,113 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
-class ProcurementMode(StrEnum):
+class Intent(StrEnum):
+    POLICY_QUESTION = "policy_question"
+    PURCHASE_REQUEST = "purchase_request"
+    RESTRICTED_ITEM = "restricted_item"
+
+
+class PurchaseOption(StrEnum):
     SMALL_VALUE_PURCHASE = "Small Value Purchase"
-    QUOTATION = "Quotation"
+    PERIOD_CONTRACT = "Period Contract"
     TENDER = "Tender"
-    LIMITED_PROCUREMENT = "Limited Procurement"
 
 
-class PurchaseRequest(BaseModel):
-    """What the officer wants to buy, as extracted from the conversation."""
+class Outcome(StrEnum):
+    REFUSAL = "refusal"
+    POLICY_ANSWER = "policy_answer"
+    ESCALATION = "escalation"
+    PURCHASE_RECOMMENDATION = "purchase_recommendation"
+    INCOMPLETE = "incomplete"
+    APPROVAL_OUTCOME = "approval_outcome"
 
-    item_description: str | None = Field(None, description="Short product or service phrase, e.g. 'laptop'.")
-    category: Literal["goods", "services", "works"] | None = None
-    quantity: int | None = Field(None, ge=1)
-    est_unit_price_sgd: float | None = Field(None, ge=0, description="Officer's own unit price estimate.")
-    est_total_sgd: float | None = Field(None, ge=0, description="Officer's own total estimate for the whole requirement.")
-    prior_spend_same_item_12m_sgd: float | None = Field(
-        None, ge=0, description="Spend on the same requirement in the last 12 months, if mentioned."
-    )
-    urgency: Literal["normal", "urgent"] = "normal"
-    sole_source_reason: str | None = Field(None, description="Why only one supplier can meet the need, if stated.")
 
-    def missing_fields(self) -> list[str]:
-        missing = []
-        if not self.item_description:
-            missing.append("item_description")
-        if self.quantity is None and self.est_total_sgd is None:
-            missing.append("quantity")
-        return missing
+REQUIRED_FIELDS = ("purchase_amount", "product_description", "quantity", "need_by_date")
 
-    def merged_with(self, newer: "PurchaseRequest") -> "PurchaseRequest":
-        """Keep earlier answers unless the newer extraction supplies a value."""
-        updates = {k: v for k, v in newer.model_dump().items() if v is not None}
+FIELD_QUESTIONS = {
+    "purchase_amount": "What is the total purchase amount in S$ (including GST, delivery and all units)?",
+    "product_description": "What exactly do you need to buy?",
+    "quantity": "How many units do you need?",
+    "need_by_date": "By what date do you need it?",
+}
+
+
+class PurchaseFields(BaseModel):
+    """The requirement the Purchase Check branch must complete before matching a purchase option."""
+
+    purchase_amount: float | None = Field(None, ge=0, description="Total amount in SGD for the whole requirement.")
+    product_description: str | None = Field(None, description="Short description of the goods or services.")
+    quantity: int | None = Field(None, ge=1, description="Number of units.")
+    need_by_date: str | None = Field(None, description="ISO date YYYY-MM-DD by which the item is needed.")
+    supplier: str | None = Field(None, description="Supplier named on the quotation, if any.")
+
+    @field_validator("need_by_date")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        if value in (None, ""):
+            return None
+        return date.fromisoformat(str(value)[:10]).isoformat()
+
+    def missing(self) -> list[str]:
+        return [name for name in REQUIRED_FIELDS if getattr(self, name) in (None, "")]
+
+    def merged_with(self, newer: "PurchaseFields") -> "PurchaseFields":
+        """Later observations fill gaps and correct earlier values; None never erases a known value."""
+        updates = {k: v for k, v in newer.model_dump().items() if v not in (None, "")}
         return self.model_copy(update=updates)
 
 
-class ModeDecision(BaseModel):
-    mode: ProcurementMode
-    est_total_sgd: float | None
-    value_basis: str
-    threshold_rule: str
-    requires_approval: bool
-    flags: list[str] = Field(default_factory=list)
-    policy_citations: list[str] = Field(default_factory=list)
-
-
-def merge_reports(
-    current: dict[str, dict[str, Any]] | None, update: dict[str, dict[str, Any]] | None
-) -> dict[str, dict[str, Any]]:
-    """Parallel specialists each write their own key (pattern from m9 invoice_agent/state.py)."""
-    return {**(current or {}), **(update or {})}
-
-
-class AdvisorState(TypedDict, total=False):
+class AgentState(TypedDict, total=False):
+    # Conversation and per-turn input
     messages: Annotated[list[AnyMessage], add_messages]
-    guardrail_status: Literal["allow", "block"]
-    guardrail_reason: str
-    request: dict[str, Any]
-    pending_questions: list[str]
-    clarify_rounds: int
-    specialist_reports: Annotated[dict[str, dict[str, Any]], merge_reports]
-    decision: dict[str, Any]
-    approval: dict[str, Any]
-    final_advice: str
+    attachments: list[str]  # quote PDF paths supplied this turn (inputs; replaced every turn)
+    turn_start: int  # index in messages where this turn's first human message sits
+
+    # Input guardrail and router
+    guardrail: dict[str, Any]  # {status: pass|blocked, reason, pii: [...]}
+    intent: str
+    route_reason: str
+
+    # Branch 1: Policy Q&A
+    policy: dict[str, Any]  # {question, clauses, answer, grounded, grounding_reason}
+
+    # Branch 2: Purchase Check (ReAct)
+    fields: dict[str, Any]
+    field_sources: dict[str, str]
+    parsed_attachments: list[str]
+    observation: dict[str, Any]  # newest observation waiting to be read by `observe`
+    next_action: dict[str, Any]  # chosen by `think`
+    react_steps: list[dict[str, Any]]  # Thought / Action / Observation trace for the UI and evals
+    react_rounds: int
+    option: dict[str, Any]
+    catalog: dict[str, Any]
+    web: dict[str, Any]
+    recommendation: dict[str, Any]
+
+    # Branch 3: Restricted items
+    restricted: dict[str, Any]
+    reviews: dict[str, Any]  # {"expert": {...}, "executive": {...}}
+
+    # Response
+    outcome: str
+    draft: str
+    final: str
     output_issues: list[str]
+    escalation: dict[str, Any]
+
+
+class TurnInput(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    attachments: list[str]
+
+
+ResumeKind = Literal["ask_employee", "expert_review", "executive_decision"]

@@ -1,27 +1,30 @@
-"""Optional market-price search via Tavily (m3_src3). Enabled only when TAVILY_API_KEY is set."""
+"""L2 fallback: Tavily web search. Optional; enabled only when TAVILY_API_KEY is set."""
 
 from __future__ import annotations
 
-import json
-
-from langchain_core.tools import BaseTool, tool
+import asyncio
+import logging
+from typing import Any
 
 from guided_purchase.config import settings
 
+log = logging.getLogger(__name__)
 
-def web_price_tool() -> BaseTool | None:
+
+async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
     if not settings.tavily_api_key:
-        return None
-    from langchain_tavily import TavilySearch
+        return {"enabled": False, "results": [], "note": "Web search is not configured (TAVILY_API_KEY is empty)."}
+    try:
+        from langchain_tavily import TavilySearch
 
-    search = TavilySearch(max_results=5, topic="general", search_depth="basic")
-
-    @tool
-    def search_market_prices(query: str) -> str:
-        """Search the web for current Singapore market prices of a product or service."""
-        result = search.invoke({"query": f"{query} price SGD Singapore"})
-        hits = [{"title": r.get("title"), "url": r.get("url"), "content": r.get("content", "")[:500]}
-                for r in result.get("results", [])]
-        return json.dumps({"query": query, "results": hits})
-
-    return search_market_prices
+        # Reads TAVILY_API_KEY from the environment (.env is loaded by config).
+        search = TavilySearch(max_results=max_results, topic="general", search_depth="basic")
+        raw = await asyncio.to_thread(search.invoke, {"query": f"{query} price supplier Singapore"})
+        results = [
+            {"title": r.get("title"), "url": r.get("url"), "snippet": (r.get("content") or "")[:300]}
+            for r in (raw.get("results", []) if isinstance(raw, dict) else [])
+        ]
+        return {"enabled": True, "results": results}
+    except Exception as error:
+        log.warning("tavily failed: %s", error)
+        return {"enabled": True, "results": [], "error": f"{type(error).__name__}: {error}"}

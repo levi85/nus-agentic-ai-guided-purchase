@@ -1,58 +1,78 @@
-"""Output guardrails: the advice must match the rule-based decision and must not leak PII."""
+"""Output guardrail: grounding, PII, policy compliance and tone.
+
+Any problem in an LLM-written draft replaces it with the deterministic template for that outcome,
+so the employee always gets an answer that matches what Python decided.
+"""
 
 from __future__ import annotations
 
 import re
 
-from guided_purchase.state import ModeDecision
+from guided_purchase.guardrails.input import redact_pii
+from guided_purchase.state import PurchaseOption
 
-PII_PATTERNS = {
-    "NRIC": re.compile(r"\b[STFGM]\d{7}[A-Z]\b", re.IGNORECASE),
-    "EMAIL": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    "PHONE": re.compile(r"(?<!\d)(?:\+65[ -]?)?[689]\d{3}[ -]?\d{4}(?!\d)"),
-}
+CITATION = re.compile(r"\b(PM-\d+)\b")
 OVERCLAIMS = [
-    r"\b(contract|tender) (has been|is) awarded\b",
-    r"\bpurchase order (has been|is) (issued|raised)\b",
-    r"\bpayment (has been|is) (made|released)\b",
+    r"\b(order|purchase order|po) (has been|is|was) (placed|issued|raised|sent)\b",
+    r"\bpayment (has been|is|was) (made|released|processed)\b",
+    r"\b(contract|tender|quotation) (has been|is|was) awarded\b",
+    r"\bi (have|'ve) (ordered|purchased|bought|paid)\b",
+]
+APPROVAL_CLAIM = re.compile(r"\b(request|purchase|item|case|it) (is|has been|was) (approved|cleared)\b")
+TONE = [
+    re.compile(r"\b(stupid|idiot|dumb|obviously|just google)\b", re.I),
+    re.compile(r"!{2,}"),
+    re.compile(r"\b[A-Z]{6,}(?:\s+[A-Z]{6,}){2,}\b"),  # shouting
 ]
 
 
-def redact_pii(text: str) -> str:
-    for label, pattern in PII_PATTERNS.items():
-        text = pattern.sub(f"[{label} REDACTED]", text)
-    return text
+NEGATION = re.compile(r"\b(no|not|nothing|never|neither|nor|yet to)\b")
 
 
-def problems(text: str, decision: ModeDecision) -> list[str]:
-    found = []
-    if decision.mode.value.lower() not in text.lower():
-        found.append(f"advice does not name the decided mode '{decision.mode.value}'")
-    other_modes = {"small value purchase", "quotation", "tender", "limited procurement"} - {decision.mode.value.lower()}
-    if re.search(rf"\b(use|recommend|proceed with) (a |an )?({'|'.join(other_modes)})\b", text.lower()):
-        found.append("advice recommends a different mode than the decision")
-    found += [f"overclaim: {p}" for p in OVERCLAIMS if re.search(p, text.lower())]
-    return found
+def citations(text: str) -> set[str]:
+    return set(CITATION.findall(text))
 
 
-def template_advice(decision: ModeDecision) -> str:
-    value = f"S${decision.est_total_sgd:,.2f}" if decision.est_total_sgd is not None else "unknown"
-    lines = [
-        f"Recommended procurement mode: {decision.mode.value}.",
-        f"Estimated value: {value} ({decision.value_basis}).",
-        f"Rule applied: {decision.threshold_rule}.",
-        f"Policy sections: {', '.join(decision.policy_citations)}.",
-    ]
-    if decision.flags:
-        lines.append(f"Flags for attention: {', '.join(decision.flags)}.")
-    if decision.requires_approval:
-        lines.append("This route needs approving-authority sign-off before you approach suppliers.")
-    lines.append("This is guidance only; no purchase has been made.")
-    return "\n".join(lines)
+def _asserted(pattern: str | re.Pattern[str], text: str) -> bool:
+    """True if the pattern occurs WITHOUT a negation just before it ("no purchase order has been raised")."""
+    for m in re.finditer(pattern, text):
+        if not NEGATION.search(text[max(0, m.start() - 25):m.start()]):
+            return True
+    return False
 
 
-def check_output(text: str, decision: ModeDecision) -> tuple[str, list[str]]:
-    """Return safe advice text and the problems found. Falls back to a template on any problem."""
-    issues = problems(text, decision)
-    safe = template_advice(decision) if issues else text
-    return redact_pii(safe), issues
+def check(text: str, *, allowed_clauses: set[str], option: str | None = None,
+          require_citation: bool = True, approval_granted: bool = True) -> list[str]:
+    """Return the problems found in a draft (empty list = safe to send as written)."""
+    issues: list[str] = []
+    lowered = text.lower()
+    if not text.strip():
+        return ["empty draft"]
+
+    cited = citations(text)
+    if require_citation and not cited:
+        issues.append("grounding: no policy clause cited")
+    if cited - allowed_clauses:
+        issues.append(f"grounding: cites clauses not in evidence {sorted(cited - allowed_clauses)}")
+
+    if option:
+        if option.lower() not in lowered:
+            issues.append(f"compliance: does not name the decided option '{option}'")
+        others = [o.value.lower() for o in PurchaseOption if o.value != option]
+        alt = "|".join(others)
+        if re.search(rf"\b(use|recommend|go with|proceed with|should be) (a |an |the )?({alt})\b", lowered) or \
+                re.search(rf"\bpurchase option:?\s*(is\s*)?(a |an |the )?({alt})\b", lowered):
+            issues.append("compliance: recommends a different purchase option than the rules decided")
+
+    issues += [f"compliance: overclaim '{p}'" for p in OVERCLAIMS if _asserted(p, lowered)]
+    if not approval_granted and _asserted(APPROVAL_CLAIM, lowered):
+        issues.append("compliance: claims an approval that has not been given")
+    issues += [f"tone: matched {p.pattern}" for p in TONE if p.search(text)]
+    return issues
+
+
+def finalize(draft: str, fallback: str, **kwargs) -> tuple[str, list[str]]:
+    """Use the draft if it passes, otherwise the template. PII is redacted either way."""
+    issues = check(draft, **kwargs)
+    text = fallback if issues else draft
+    return redact_pii(text)[0], issues

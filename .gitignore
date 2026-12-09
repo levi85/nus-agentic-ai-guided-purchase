@@ -1,8 +1,22 @@
+# Python / tooling
 .venv/
 __pycache__/
 *.egg-info/
-.env
-.chroma/
-data/*.db
-evals/results/
 .pytest_cache/
+build/
+dist/
+
+# Local configuration and secrets
+.env
+
+# Runtime state: Chroma index, SQLite checkpoints/records, uploaded quotes (rebuilt automatically)
+var/
+
+# Eval outputs
+evals/results/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
