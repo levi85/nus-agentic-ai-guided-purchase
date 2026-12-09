@@ -1,0 +1,127 @@
+%% Purchase Guide Agent — Technical Flow
+%% Runtime: LangGraph agent, self-hosted on Aegra. Tracing/evals: LangSmith.
+%% Models: Ollama (llama3.1:8b, qwen3:8b). Tools: FastMCP. Vectors: ChromaDB. Web fallback: Tavily.
+
+flowchart LR
+    EMP([Employee<br/>chat message + quote PDF])
+
+    subgraph AGENT["LangGraph agent (deployed on Aegra)"]
+        direction LR
+
+        GIN["Input guardrail<br/>PII · prompt injection · off-topic"]
+        REFUSE["Refuse / redirect"]
+        ROUTER{"Router<br/>classify intent"}
+
+        %% ---------- Branch 1: Policy Q&A ----------
+        subgraph B1["1. Policy Q&A"]
+            direction LR
+            P1A["Retrieve policy clauses<br/>RAG · ChromaDB"]
+            P1B["Draft answer<br/>+ cite clause"]
+            P1C{"Grounded?"}
+            ESC["Escalate to staff"]
+            P1A --> P1B --> P1C
+            P1C -- no --> ESC
+        end
+
+        %% ---------- Branch 2: Purchase Check ----------
+        subgraph B2["2. Purchase Check"]
+            direction LR
+
+            subgraph REACT["ReAct loop — repeat until required fields complete"]
+                direction LR
+                RT["Thought<br/>what info is missing?"]
+                RA["Action<br/>parse quote PDF (FastMCP)<br/>or ask employee"]
+                RO["Observation<br/>tool / user result"]
+                RT --> RA --> RO
+                RO -- fields incomplete --> RT
+            end
+
+            FIELDS[/"Extracted requirement<br/>purchase_amount · product_description<br/>quantity · need_by_date"/]
+
+            MATCH["Match purchase option<br/>RAG on procurement policy · ChromaDB<br/>input: purchase_amount"]
+            OPT{"Purchase option"}
+            SVP["Small Value Purchase"]
+            PCB["Period Contract"]
+            TND["Tender"]
+
+            L1["L1 · Internal catalog search<br/>RAG · ChromaDB<br/>input: product_description + option"]
+            L1F{"Found?"}
+            L2["L2 · Tavily web search<br/>fallback"]
+            REC["Recommend purchase approach<br/>+ next steps"]
+
+            RO -- fields complete --> FIELDS
+            FIELDS -- purchase_amount --> MATCH
+            MATCH --> OPT
+            OPT --> SVP
+            OPT --> PCB
+            OPT --> TND
+            SVP --> L1
+            PCB --> L1
+            TND --> L1
+            FIELDS -- product_description --> L1
+            L1 --> L1F
+            L1F -- yes --> REC
+            L1F -- no --> L2
+            L2 --> REC
+        end
+
+        %% ---------- Branch 3: Restricted Items ----------
+        subgraph B3["3. Restricted Items"]
+            direction LR
+            P3A["Flag restricted item<br/>e.g. biochemical"]
+            P3B["LangGraph interrupt<br/>pause + persist state"]
+            P3C["Human expert review"]
+            P3D["Purchase Executive<br/>procurement team decision"]
+            P3A --> P3B --> P3C --> P3D
+        end
+
+        GOUT["Output guardrail<br/>grounding · PII · policy compliance · tone"]
+
+        GIN -- blocked --> REFUSE
+        GIN -- pass --> ROUTER
+        ROUTER -- policy question --> P1A
+        ROUTER -- purchase request --> RT
+        ROUTER -- restricted item --> P3A
+        RO -. restricted item detected .-> P3A
+
+        P1C -- yes --> GOUT
+        REC --> GOUT
+        P3D --> GOUT
+    end
+
+    EMP --> GIN
+
+    O1([Policy answer + clause])
+    O2([Purchase option + status + next steps])
+    O3([Approval outcome to employee])
+
+    GOUT --> O1
+    GOUT --> O2
+    GOUT --> O3
+
+    %% ---------- Platform / components (reference) ----------
+    subgraph PLATFORM["Models, tools & data"]
+        direction LR
+        OLLAMA[("Ollama<br/>llama3.1:8b · qwen3:8b")]
+        MCP[("FastMCP server<br/>PDF · policy · PR · approval tools")]
+        CHROMA[("ChromaDB<br/>policy + internal catalog vectors")]
+        TAVILY[("Tavily<br/>web search")]
+        LSMITH[("LangSmith<br/>tracing + evals")]
+    end
+
+    %% ---------- Styling ----------
+    classDef guard fill:#ffc9c9,stroke:#ef4444,stroke-width:2px,color:#000
+    classDef rag fill:#c3fae8,stroke:#0d9488,stroke-width:2px,color:#000
+    classDef react fill:#d0bfff,stroke:#8b5cf6,color:#000
+    classDef decision fill:#fff3bf,stroke:#f59e0b,color:#000
+    classDef human fill:#ffd8a8,stroke:#f59e0b,color:#000
+    classDef output fill:#b2f2bb,stroke:#22c55e,color:#000
+    classDef infra fill:#e9ecef,stroke:#757575,color:#000
+
+    class GIN,REFUSE,GOUT,P3B guard
+    class P1A,MATCH,L1 rag
+    class RT,RA,RO,REC,P1B react
+    class ROUTER,P1C,OPT,L1F decision
+    class ESC,P3A,P3C,P3D,L2 human
+    class O1,O2,O3,FIELDS output
+    class OLLAMA,MCP,CHROMA,TAVILY,LSMITH infra
