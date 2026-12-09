@@ -1,0 +1,13 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "advisor": {
+      "path": "./guided_purchase/graphs/advisor.py:graph",
+      "description": "Guided purchase advisor: recommends Small Value Purchase, Quotation, Tender or Limited Procurement."
+    },
+    "policy_research": {
+      "path": "./guided_purchase/graphs/policy_research.py:graph",
+      "description": "Procurement-policy RAG specialist."
+    }
+  }
+}
